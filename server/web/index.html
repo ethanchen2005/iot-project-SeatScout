@@ -1,0 +1,2006 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Reading Room</title>
+<!--
+  SeatScout phone page, served by server/recorder.py at "/".
+  Home: a seat map of the reading room (4 x 4 seats, A B | aisle | C D). Tap a seat for details.
+  Data: /api/seats every 5 s, /api/history when a seat is opened.
+  Seat 2B is the real sensor; the others are simulated unless the recorder runs with --no-demo.
+  No external libraries: works on the local Wi-Fi only.
+-->
+<style>
+/* --- Colours and shared values (light mode) --- */
+:root {
+  --bg: #F2F2F7;
+  --card: #FFFFFF;
+  --card2: #FFFFFF;
+  --fill: rgba(118,118,128,.12);
+  --fill2: rgba(118,118,128,.20);
+  --label: #000;
+  --label2: rgba(60,60,67,.60);
+  --label3: rgba(60,60,67,.30);
+  --sep: rgba(60,60,67,.18);
+  --green: #34C759;
+  --red: #FF3B30;
+  --orange: #FF9500;
+  --gray: #8E8E93;
+  --blue: #007AFF;
+  --yellow: #FFCC00;
+  --indigo: #5856D6;
+  --teal: #30B0C7;
+  --green-ink: #248A3D;
+  --orange-ink: #C93400;
+  --red-ink: #D70015;
+  --gray-ink: #6C6C70;
+  --tint: 13%;
+  --thumb: #FFFFFF;
+  --sheet: #F2F2F7;
+  --material: rgba(242,242,247,.78);
+  --shadow: 0 1px 1px rgba(0,0,0,.02), 0 4px 16px rgba(0,0,0,.04);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --r: 16px;
+  color-scheme: light dark;
+}
+/* Dark mode */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000;
+    --card: #1C1C1E;
+    --card2: #2C2C2E;
+    --fill: rgba(118,118,128,.24);
+    --fill2: rgba(118,118,128,.32);
+    --label: #FFF;
+    --label2: rgba(235,235,245,.60);
+    --label3: rgba(235,235,245,.30);
+    --sep: rgba(84,84,88,.6);
+    --green: #30D158;
+    --red: #FF453A;
+    --orange: #FF9F0A;
+    --gray: #8E8E93;
+    --blue: #0A84FF;
+    --yellow: #FFD60A;
+    --indigo: #5E5CE6;
+    --teal: #40C8E0;
+    --green-ink: #30DB5B;
+    --orange-ink: #FFB340;
+    --red-ink: #FF6961;
+    --gray-ink: #AEAEB2;
+    --tint: 14%;
+    --thumb: #636366;
+    --sheet: #1C1C1E;
+    --material: rgba(28,28,30,.78);
+    --shadow: none;
+  }
+}
+
+/* --- Base --- */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--label);
+  font: 17px/1.29 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    Roboto, "Helvetica Neue", sans-serif;
+  letter-spacing: -0.41px;
+  -webkit-font-smoothing: antialiased;
+  padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px);
+}
+button {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.num { font-variant-numeric: tabular-nums; }
+svg.i { width: 1em; height: 1em; flex: none; }
+.wrap { max-width: 560px; margin: 0 auto; padding: 0 16px; }
+
+/* Pressable elements: small scale on tap */
+.press { transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out); }
+.press:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .press:hover { opacity: .85; }
+}
+
+/* --- Navigation bar --- */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 8px;
+  transition: background-color 200ms ease, box-shadow 200ms ease;
+}
+.nav.scrolled {
+  background: var(--material);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: 0 .5px 0 var(--sep);
+}
+.nav .small-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.nav.scrolled .small-title { opacity: 1; }
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--blue);
+  font-size: 22px;
+  border-radius: 22px;
+}
+.large-title {
+  font-size: 34px;
+  line-height: 41px;
+  font-weight: 700;
+  letter-spacing: .37px;
+  margin: 0;
+}
+.subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label2);
+  font-size: 15px;
+  margin: 2px 0 14px;
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+.live-dot.off { background: var(--gray); }
+
+/* --- Summary: three counters --- */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 10px 12px 11px;
+  box-shadow: var(--shadow);
+}
+.stat b {
+  display: block;
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: .36px;
+  color: var(--ink);
+}
+.stat span::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.stat span { font-size: 13px; color: var(--label2); font-weight: 500; }
+
+/* --- Mode switch (segmented control) --- */
+.seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--fill);
+  border-radius: 9px;
+  padding: 2px;
+  height: 32px;
+  margin: 18px 0 10px;
+}
+.seg .thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  bottom: 2px;
+  width: calc((100% - 4px) / 4);
+  border-radius: 7px;
+  background: var(--thumb);
+  box-shadow: 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04);
+  transition: transform 220ms var(--ease-in-out);
+}
+.seg button {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -.08px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.seg button svg { font-size: 13px; }
+.seg button[aria-pressed="true"] { font-weight: 600; }
+
+/* --- Seat map --- */
+.map {
+  background: var(--card);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  padding: 12px 12px 14px;
+}
+.room-edge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  color: var(--label2);
+}
+.room-edge::before, .room-edge::after {
+  content: "";
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg,
+    var(--fill2) 0 10px, transparent 10px 13px);
+}
+.room-edge.door::before, .room-edge.door::after { background: var(--fill); height: 2px; }
+.grid {
+  display: grid;
+  grid-template-columns: 14px 1fr 1fr 34px 1fr 1fr;
+  column-gap: 7px;
+  row-gap: 9px;
+  margin: 12px 0;
+}
+.window {
+  grid-column: 1;
+  grid-row: 1 / span 5;
+  border-radius: 7px;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--teal) 18%, transparent),
+    color-mix(in srgb, var(--blue) 10%, transparent));
+  display: grid;
+  place-items: center;
+}
+.window span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--blue) 80%, var(--label));
+}
+.colhead {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label2);
+}
+.vaisle {
+  grid-column: 4;
+  grid-row: 2 / span 4;
+  margin: -4px -3px;
+  border-left: 1.5px dashed var(--sep);
+  border-right: 1.5px dashed var(--sep);
+}
+.rownum {
+  grid-column: 4;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label3);
+}
+
+.seat {
+  position: relative;
+  aspect-ratio: 1 / 1.08;
+  border-radius: 13px 13px 9px 9px;
+  width: 100%;
+  background: color-mix(in srgb, var(--c) var(--tint), var(--card));
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transition: transform 160ms var(--ease-out),
+    background-color 250ms ease, box-shadow 250ms ease;
+}
+.seat:active { transform: scale(0.95); }
+.seat::after {
+  /* chair back */
+  content: "";
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -5px;
+  height: 4px;
+  border-radius: 0 0 3px 3px;
+  background: color-mix(in srgb, var(--c) 28%, transparent);
+}
+.seat .code {
+  position: absolute;
+  top: 5px;
+  left: 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--label2);
+}
+.seat .mk {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.seat .live {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--blue) 25%, transparent);
+}
+.seat .star { color: var(--yellow); font-size: 10px; display: flex; }
+.seat .ic {
+  font-size: 21px;
+  color: var(--c);
+  display: flex;
+  margin-top: 6px;
+}
+.seat.c-busy .ic { color: color-mix(in srgb, var(--c) 60%, var(--card)); }
+.seat.c-unknown { background: transparent; box-shadow: inset 0 0 0 1px var(--sep); }
+.seat.c-unknown .ic { color: var(--label3); }
+.seat .ic.val {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -.3px;
+  margin-top: 8px;
+  color: var(--label);
+}
+.seat .ic.val small {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--label2);
+  margin-left: 1px;
+}
+.seat .t {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  min-height: 13px;
+}
+.grid.heat .seat::after { background: var(--fill2); }
+.seat.sel { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--blue); }
+
+/* Map legend and heat-map scale */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--label2);
+}
+.legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.scale { margin-top: 14px; }
+.scale .bar { height: 8px; border-radius: 4px; }
+.scale .ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--label2);
+  margin-top: 5px;
+}
+
+/* Status colours: --c = fill, --ink = text */
+.c-free { --c: var(--green); --ink: var(--green-ink); }
+.c-recent { --c: var(--orange); --ink: var(--orange-ink); }
+.c-busy { --c: var(--red); --ink: var(--red-ink); }
+.c-unknown { --c: var(--gray); --ink: var(--gray-ink); }
+
+/* --- Best seats list --- */
+.section-head {
+  font-size: 13px;
+  text-transform: uppercase;
+  color: var(--label2);
+  letter-spacing: -.08px;
+  margin: 22px 16px 7px;
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--card);
+  border-radius: var(--r);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.row {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 14px 11px 16px;
+  text-align: left;
+}
+.row:active { background: var(--fill); }
+li + li .row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 64px;
+  right: 0;
+  height: .5px;
+  background: var(--sep);
+}
+.badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 19px;
+  flex: none;
+  background: var(--c);
+}
+.legend .busy-dot { background: color-mix(in srgb, var(--red) 60%, var(--card)); }
+.row .mid { flex: 1; min-width: 0; }
+.row .name { font-weight: 600; }
+.row .status { font-size: 15px; color: var(--ink); }
+.chips {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label2);
+  background: var(--fill);
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.chev { color: var(--label3); font-size: 14px; flex: none; }
+.empty-state {
+  padding: 22px 20px;
+  text-align: center;
+  color: var(--label2);
+  font-size: 15px;
+}
+.foot {
+  color: var(--label2);
+  font-size: 13px;
+  margin: 10px 16px 0;
+  line-height: 1.38;
+}
+
+/* The map fades up once on first load */
+.enter { animation: rise 380ms var(--ease-out) both; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* --- Bottom sheet --- */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0,0,0,.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 250ms ease;
+}
+.backdrop.open { opacity: 1; pointer-events: auto; transition-duration: 400ms; }
+.sheet {
+  position: fixed;
+  z-index: 41;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0 auto;
+  max-width: 560px;
+  max-height: calc(100% - env(safe-area-inset-top) - 24px);
+  background: var(--sheet);
+  border-radius: 14px 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(100%);
+  transition: transform 250ms var(--ease-out);
+  will-change: transform;
+  box-shadow: 0 -10px 40px rgba(0,0,0,.12);
+}
+.sheet.open { transform: translateY(0); transition: transform 480ms var(--ease-drawer); }
+.sheet.dragging { transition: none; }
+.sheet-head {
+  flex: none;
+  padding: 6px 16px 8px;
+  touch-action: none;
+  cursor: grab;
+}
+.grabber {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--label3);
+  margin: 0 auto 10px;
+}
+.sheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sheet-bar h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: .38px;
+}
+.sheet-bar .where {
+  font-size: 13px;
+  color: var(--label2);
+  font-weight: 500;
+  margin-top: 1px;
+}
+.close {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--fill);
+  color: var(--label2);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  flex: none;
+}
+.sheet-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px calc(env(safe-area-inset-bottom) + 24px);
+}
+.sheet .group { background: var(--card2); border-radius: 12px; overflow: hidden; }
+.sheet .section-head { margin: 22px 16px 7px; }
+
+/* Seat sheet: status card */
+.hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: color-mix(in srgb, var(--c) var(--tint), var(--card2));
+  border-radius: 14px;
+  padding: 14px;
+}
+.hero .badge {
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+  font-size: 27px;
+}
+.hero .state {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: .35px;
+  color: var(--ink);
+}
+.timer { font-size: 15px; color: var(--label2); margin-top: 1px; }
+.timer b { font-weight: 600; color: var(--label); }
+
+/* Light, temperature and humidity tiles */
+.env {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.env > div { background: var(--card2); border-radius: 14px; padding: 11px 11px 12px; }
+.env .h {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label2);
+}
+.env .h svg { font-size: 14px; color: var(--k); }
+.env .v {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -.3px;
+  margin-top: 6px;
+  line-height: 1.1;
+}
+.env .v small {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label2);
+  margin-left: 2px;
+}
+.env .w {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--k);
+  margin-top: 1px;
+}
+.env .rng {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  margin-top: 9px;
+  background: var(--fill2);
+}
+.env .rng i {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--card2);
+  box-shadow: 0 0 0 2.5px var(--k);
+}
+
+/* Notes (bags warning, simulated seat) */
+.note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: var(--card2);
+  border-radius: 12px;
+  padding: 11px 14px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--label2);
+  line-height: 1.36;
+}
+.note svg { font-size: 18px; margin-top: 1px; color: var(--orange); }
+.note.sim svg { color: var(--indigo); }
+
+/* History: last 2 h strip and by-hour bars */
+.strip {
+  display: flex;
+  gap: 1px;
+  height: 26px;
+  padding: 14px 16px 0;
+}
+.strip span { flex: 1; border-radius: 1.5px; background: var(--fill); }
+.axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--label2);
+  padding: 6px 16px 12px;
+}
+.bars {
+  display: flex;
+  gap: 3px;
+  align-items: flex-end;
+  height: 90px;
+  padding: 16px 16px 0;
+}
+.bars .col {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.bars .typ {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--fill2);
+}
+.bars .tod {
+  position: relative;
+  width: 100%;
+  border-radius: 3px;
+  background: var(--blue);
+}
+.bars .col.now .typ { background: color-mix(in srgb, var(--blue) 25%, transparent); }
+.bars-axis { display: flex; gap: 3px; padding: 6px 16px 0; }
+.bars-axis span {
+  flex: 1;
+  font-size: 10px;
+  color: var(--label2);
+  text-align: center;
+  white-space: nowrap;
+}
+.chart-key {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--label2);
+  padding: 8px 16px 14px;
+}
+.chart-key i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.insight { padding: 12px 16px; font-size: 15px; box-shadow: inset 0 .5px 0 var(--sep); }
+
+/* Info sheet rows */
+.kv {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  min-height: 44px;
+}
+.kv + .kv { box-shadow: inset 0 .5px 0 var(--sep); }
+.kv .ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 16px;
+  flex: none;
+}
+.kv .k { flex: 1; }
+.kv .k small {
+  display: block;
+  font-size: 13px;
+  color: var(--label2);
+  margin-top: 1px;
+  line-height: 1.3;
+}
+
+/* Star button and ground-truth labelling buttons */
+.fav {
+  width: 100%;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--blue);
+  font-size: 17px;
+}
+.fav svg { font-size: 20px; }
+details.research summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  color: var(--label2);
+  font-size: 15px;
+}
+details.research summary::-webkit-details-marker { display: none; }
+details.research summary .chev { transition: transform 200ms var(--ease-out); }
+details.research[open] summary .chev { transform: rotate(90deg); }
+.labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+.labels button {
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: var(--fill);
+  font-size: 14px;
+  font-weight: 500;
+}
+.labels button[aria-pressed="true"] { background: var(--blue); color: #fff; }
+.labels .end { grid-column: span 2; color: var(--red); }
+
+/* --- Toast --- */
+.toast {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + 10px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 22px;
+  font-size: 14px;
+  font-weight: 500;
+  background: var(--material);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 8px 30px rgba(0,0,0,.16), 0 0 0 .5px var(--sep);
+  transform: translate(-50%, calc(-100% - 20px));
+  transition: transform 400ms ease;
+  pointer-events: none;
+}
+.toast.show { transform: translate(-50%, 0); }
+.toast svg { color: var(--orange); }
+
+/* --- Reduced motion: fades instead of movement --- */
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .sheet.open { transition: opacity 200ms ease; transform: none; opacity: 0; }
+  .sheet.open { opacity: 1; }
+  .sheet:not(.open) { pointer-events: none; }
+  .enter { animation: fade 200ms ease both; }
+  .seg .thumb, .toast, .press, .seat {
+    transition-property: opacity, background-color, box-shadow;
+  }
+  .toast { transform: translate(-50%, 0); opacity: 0; transition: opacity 200ms ease; }
+  .toast.show { opacity: 1; }
+  .press:active, .seat:active { transform: none; }
+}
+@keyframes fade {
+  from { opacity: 0; }
+}
+</style>
+</head>
+<body>
+
+<!-- Icons, used as <svg class="i"><use href="#i-NAME"/></svg> -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="M5 12.5l4.2 4.2L19 7"
+        fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-person" viewBox="0 0 24 24">
+      <circle cx="12" cy="7.5" r="4" fill="currentColor"/>
+      <path d="M4.5 20.5c0-4.1 3.4-6.8 7.5-6.8s7.5 2.7 7.5 6.8c0 .6-.4 1-1 1h-13c-.6 0-1-.4-1-1z"
+        fill="currentColor"/>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2"/>
+      <path d="M12 7.5V12l3 2"
+        fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-nosignal" viewBox="0 0 24 24">
+      <path d="M2.5 9a14 14 0 0119 0M5.8 12.4a9.3 9.3 0 0112.4 0M9.2 15.8a4.5 4.5 0 015.6 0"
+        fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="12" cy="19" r="1.6" fill="currentColor"/>
+      <path d="M4 4l16 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4.2" fill="currentColor"/>
+      <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-thermo" viewBox="0 0 24 24">
+      <path d="M10 4.5a2 2 0 014 0v9.1a4 4 0 11-4 0V4.5z"
+        fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="12" cy="17" r="2" fill="currentColor"/>
+      <path d="M12 9v7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24">
+      <path d="M12 3s6.5 7 6.5 11.3A6.5 6.5 0 0112 20.8a6.5 6.5 0 01-6.5-6.5C5.5 10 12 3 12 3z"
+        fill="currentColor"/>
+    </symbol>
+    <symbol id="i-seat" viewBox="0 0 24 24">
+      <rect x="6" y="3" width="12" height="11" rx="3" fill="currentColor"/>
+      <rect x="4" y="15" width="16" height="3" rx="1.5" fill="currentColor"/>
+      <path d="M7 18v3M17 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-star" viewBox="0 0 24 24">
+      <path d="M12 3.2l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.6l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"
+        fill="currentColor"/>
+    </symbol>
+    <symbol id="i-star-o" viewBox="0 0 24 24">
+      <path d="M12 3.2l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.6l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"
+        fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="12" cy="7.8" r="1.25" fill="currentColor"/>
+      <path d="M12 11v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24">
+      <path d="M9 5l7 7-7 7"
+        fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-x" viewBox="0 0 24 24">
+      <path d="M7 7l10 10M17 7L7 17"
+        stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24">
+      <path d="M12 3.5l9.5 16.5h-19L12 3.5z" fill="currentColor"/>
+      <path d="M12 10v4.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="12" cy="17.2" r="1.2" fill="#fff"/>
+    </symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="2" fill="currentColor"/>
+      <path d="M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14"
+        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/>
+      <path d="M8 10.5V8a4 4 0 018 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+    <symbol id="i-sim" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M8 21h8M12 17v4M7.5 12.5l2.5-3 2.5 2 3.5-4"
+        fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<nav class="nav" id="nav">
+  <span class="small-title">Reading Room</span>
+  <button class="icon-btn press" id="infoBtn" aria-label="How it works">
+    <svg class="i"><use href="#i-info"/></svg>
+  </button>
+</nav>
+
+<main class="wrap">
+  <h1 class="large-title">Reading Room</h1>
+  <div class="subtitle">
+    <span class="live-dot" id="liveDot"></span>
+    <span id="updated" class="num">Connecting…</span>
+  </div>
+
+  <section class="stats" aria-live="polite">
+    <div class="stat c-free"><b class="num" id="nFree">–</b><span>No one</span></div>
+    <div class="stat c-recent"><b class="num" id="nRecent">–</b><span>Recently left</span></div>
+    <div class="stat c-busy"><b class="num" id="nBusy">–</b><span>In use</span></div>
+  </section>
+
+  <div class="seg" id="seg" role="group" aria-label="Map shows">
+    <span class="thumb" id="segThumb"></span>
+    <button data-m="status" aria-pressed="true">Seats</button>
+    <button data-m="light" aria-pressed="false"><svg class="i"><use href="#i-sun"/></svg>Light</button>
+    <button data-m="temp" aria-pressed="false"><svg class="i"><use href="#i-thermo"/></svg>Temp</button>
+    <button data-m="rh" aria-pressed="false"><svg class="i"><use href="#i-drop"/></svg>Humidity</button>
+  </div>
+
+  <section class="map" id="map" aria-label="Seat map">
+    <div class="room-edge">Bookshelves</div>
+    <div class="grid" id="grid"></div>
+    <div class="room-edge door">Entrance</div>
+    <div id="key"></div>
+  </section>
+
+  <div class="section-head">Best seats now</div>
+  <ul class="list" id="best"></ul>
+  <p class="foot">“No one” means the radar sees no person at the desk.
+    Bags, coats and bookings are not detected — check the desk before you sit.</p>
+  <p class="foot" id="simFoot" hidden>Seat <span class="realCode">2B</span>
+    <span style="color:var(--blue)">●</span> has the real sensor; it sits by the aisle and
+    seat 3B behind it is usually taken. The other seats are simulated to show how the app
+    works for a whole room.</p>
+</main>
+
+<!-- Seat details: bottom sheet -->
+<div class="backdrop" id="backdrop"></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+  <div class="sheet-head" id="sheetHead">
+    <div class="grabber"></div>
+    <div class="sheet-bar">
+      <div><h2 id="sheetTitle"></h2><div class="where" id="sheetWhere"></div></div>
+      <button class="close press" id="closeBtn" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+  <div class="sheet-body" id="sheetBody"></div>
+</section>
+
+<!-- Shown when the recorder cannot be reached -->
+<div class="toast" id="toast" role="status">
+  <svg class="i"><use href="#i-warn"/></svg><span>Can’t reach the recorder — retrying</span>
+</div>
+
+<script>
+"use strict";
+
+// --- SETTINGS ---
+const POLL_MS = 5000;       // same as the sensing node's telemetry period
+const STALE_S = 15;         // no report for 15 s -> "No data" (same as recorder and OLED)
+const RECENT_S = 600;       // empty for less than 10 min: may be a short break
+
+// Comfort labels (desk-top light at this desk is about 20-170 lx)
+const LUX_DIM = 50;
+const LUX_BRIGHT = 150;
+const TEMP_COOL = 19;
+const TEMP_WARM = 24;
+const RH_DRY = 30;
+const RH_HUMID = 60;
+
+// Room layout: A B | aisle | C D, window along column A
+const ROWS = 4;
+const COLS = "ABCD";
+const GRID_COLUMN = [2, 3, 5, 6];   // CSS grid column of seats A-D (4 is the aisle)
+
+// --- SMALL HELPERS ---
+const $ = (selector, root = document) => root.querySelector(selector);
+const icon = (id) => `<svg class="i"><use href="#i-${id}"/></svg>`;
+const clamp = (x, low = 0, high = 1) => Math.min(high, Math.max(low, x));
+const pad2 = (n) => String(n).padStart(2, "0");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Per-viewer preferences kept in the browser; storage may be unavailable
+const store = {
+  get(key, fallback) {
+    try {
+      const value = localStorage.getItem(key);
+      return value == null ? fallback : JSON.parse(value);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  },
+};
+
+const state = {
+  seats: [],              // latest answer of /api/seats
+  fetchedAt: 0,           // when it arrived (ms)
+  ok: false,              // the last request worked
+  everOk: false,          // at least one request worked
+  failCount: 0,           // failed requests in a row
+  mode: store.get("mapMode", "status"),   // map view: status, light, temp or rh
+  favs: new Set(store.get("favs", [])),   // starred seats
+  openNode: null,         // seat in the sheet ("__info" = the info sheet)
+  history: null,          // answer of /api/history for the open seat
+  firstRender: true,
+};
+
+// --- SEAT NAMES AND POSITIONS ---
+// Map position comes from the API ("row", "col"); seats without one are not on the map
+function place(node) {
+  const seat = state.seats.find((s) => s.node === node);
+  if (!seat || !seat.row) return null;
+  return { row: seat.row, col: seat.col };
+}
+
+// "Seat 2B", or "Seat 01" for a seat that is not on the map
+function seatName(node) {
+  const pos = place(node);
+  if (pos) return `Seat ${pos.row}${pos.col}`;
+  const match = /^([a-z]+?)(\d+)$/i.exec(node);
+  if (!match) return node;
+  const [, word, number] = match;
+  return `${word[0].toUpperCase() + word.slice(1)} ${number}`;
+}
+
+const SIDE_NAME = { A: "Window seat", B: "Aisle seat", C: "Aisle seat", D: "Wall side" };
+const ROW_NOTE = { 1: " · by the shelves", 4: " · near entrance" };
+
+function seatWhere(node) {
+  const pos = place(node);
+  if (!pos) return node;
+  const rowNote = ROW_NOTE[pos.row] || "";
+  return `Row ${pos.row} · ${SIDE_NAME[pos.col]}${rowNote}`;
+}
+
+// Map code of the seat with the real sensor
+function realCode() {
+  const seat = state.seats.find((s) => !s.simulated && s.row);
+  return seat ? `${seat.row}${seat.col}` : "2B";
+}
+
+// Seconds since the last successful poll
+const sinceFetch = () => (Date.now() - state.fetchedAt) / 1000;
+
+// --- SEAT STATE ---
+// One seat as shown right now: the timers keep running between polls
+function view(seat) {
+  const age = seat.age_s + sinceFetch();
+  const presence = age > STALE_S ? "UNKNOWN" : seat.presence;
+  const away = presence === "ABSENT" ? seat.absent_s + age : 0;
+
+  let kind = "unknown";
+  if (presence === "PRESENT") {
+    kind = "busy";
+  } else if (presence === "ABSENT") {
+    kind = away < RECENT_S ? "recent" : "free";
+  }
+  return { ...seat, presence, age, away, kind };
+}
+
+// Icon, wording and sort order of each kind (the CSS classes are c-free, c-recent, ...)
+const KIND = {
+  free:    { icon: "check",    word: "No one here",   rank: 0 },
+  recent:  { icon: "clock",    word: "Recently left", rank: 1 },
+  busy:    { icon: "person",   word: "In use",        rank: 2 },
+  unknown: { icon: "nosignal", word: "No data",       rank: 3 },
+};
+
+// --- TEXT FORMATS ---
+// "45 s", "12 min", "1 h 05 min"
+function formatDuration(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return `${sec} s`;
+  const minutes = Math.floor(sec / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${pad2(minutes % 60)} min`;
+}
+
+// Short form for map tiles: "45s", "12m", "2h+"
+function formatShort(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  return `${Math.floor(sec / 3600)}h+`;
+}
+
+// Running timer: "4:05" or "1:04:05"
+function formatClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor(sec / 60) % 60;
+  const seconds = sec % 60;
+  if (hours) return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
+  return `${minutes}:${pad2(seconds)}`;
+}
+
+function statusLine(seat) {
+  switch (seat.kind) {
+    case "free": return `No one for ${formatDuration(seat.away)}`;
+    case "recent": return `Left ${formatDuration(seat.away)} ago · may return`;
+    case "busy": return "In use";
+    default: return "No recent report";
+  }
+}
+
+function formatLux(lux) {
+  if (lux == null) return "–";
+  if (lux >= 1000) return (lux / 1000).toFixed(1) + "k";
+  return Math.round(lux);
+}
+
+function formatNumber(x, digits = 0) {
+  if (x == null) return "–";
+  return (+x).toFixed(digits);
+}
+
+// --- ENVIRONMENT: WORDS AND HEAT-MAP COLOURS ---
+function lightWord(lux) {
+  if (lux < LUX_DIM) return "Dim";
+  if (lux < LUX_BRIGHT) return "Soft";
+  return "Bright";
+}
+
+function tempWord(temp) {
+  if (temp < TEMP_COOL) return "Cool";
+  if (temp > TEMP_WARM) return "Warm";
+  return "Comfortable";
+}
+
+function humidityWord(rh) {
+  if (rh < RH_DRY) return "Dry";
+  if (rh > RH_HUMID) return "Humid";
+  return "Comfortable";
+}
+
+// System colours, laid over the card with a soft alpha so the map stays calm
+const RGB = {
+  yellow: [255, 204, 0],
+  blue: [0, 122, 255],
+  teal: [48, 176, 199],
+  mint: [0, 199, 190],
+  orange: [255, 149, 0],
+  gray: [142, 142, 147],
+};
+
+// Blend two colours, t from 0 to 1
+const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+
+// Each returns [rgb, alpha] for a position t from 0 (low) to 1 (high)
+function lightColour(t) {
+  return [mix(RGB.gray, RGB.yellow, Math.min(1, t * 1.4)), 0.10 + 0.32 * t];
+}
+
+function tempColour(t) {
+  const rgb = t < .5
+    ? mix(RGB.blue, RGB.mint, t * 2)       // cool half
+    : mix(RGB.mint, RGB.orange, t * 2 - 1); // warm half
+  return [rgb, 0.16 + 0.14 * Math.abs(t - .5) * 2];
+}
+
+function humidityColour(t) {
+  return [mix(RGB.teal, RGB.blue, t), 0.06 + 0.22 * t];
+}
+
+// One entry per heat-map view: data field, scale range, words and colours
+const ENV = {
+  light: {
+    key: "lux", unit: "lx", name: "Light", icon: "sun", color: "var(--yellow)",
+    lo: 20, hi: 170,
+    fmt: (v) => formatLux(v),
+    word: lightWord,
+    paint: lightColour,
+    ticks: ["Dim", "Soft", "Bright"],
+  },
+  temp: {
+    key: "temp_c", unit: "°C", name: "Temperature", icon: "thermo", color: "var(--red)",
+    lo: 19, hi: 24,
+    fmt: (v) => formatNumber(v, 1),
+    word: tempWord,
+    paint: tempColour,
+    ticks: ["Cool <19 °C", "Comfortable", "Warm >24 °C"],
+  },
+  rh: {
+    key: "rh_pct", unit: "%", name: "Humidity", icon: "drop", color: "var(--blue)",
+    lo: 30, hi: 70,
+    fmt: (v) => formatNumber(v),
+    word: humidityWord,
+    paint: humidityColour,
+    ticks: ["Dry <30%", "Comfortable", "Humid >60%"],
+  },
+};
+
+// Unit shown under the value on a heat-map tile
+const TILE_UNIT = { light: "lx", temp: "°", rh: "%" };
+
+// Position of a value on its scale, 0 to 1
+function scalePosition(mode, value) {
+  const { lo, hi } = ENV[mode];
+  return clamp((value - lo) / (hi - lo));
+}
+
+// [rgb, alpha] -> CSS colour; strength makes it stronger (used for the legend bar)
+function cssColour([rgb, alpha], strength = 1) {
+  const a = Math.min(1, alpha * strength).toFixed(3);
+  return `rgb(${rgb.join(" ")} / ${a})`;
+}
+
+// --- BEST SEATS ---
+// 0 to 1: bright desk and a temperature in the middle of the comfortable range
+function comfort(seat) {
+  let score = 0;
+  if (seat.lux != null) {
+    score += Math.min(seat.lux / LUX_BRIGHT, 1);
+  }
+  if (seat.temp_c != null) {
+    const middle = (TEMP_COOL + TEMP_WARM) / 2;
+    score += 1 - Math.min(Math.abs(seat.temp_c - middle) / 5, 1);
+  }
+  return score / 2;
+}
+
+// No one first, then the more comfortable desk, then the one empty longest
+function compareBest(a, b) {
+  const byKind = KIND[a.kind].rank - KIND[b.kind].rank;
+  if (byKind) return byKind;
+  const byComfort = comfort(b) - comfort(a);
+  if (byComfort) return byComfort;
+  return b.away - a.away;
+}
+
+// --- DATA ---
+async function poll() {
+  try {
+    const response = await fetch("/api/seats", { cache: "no-store" });
+    if (!response.ok) throw new Error(response.status);
+    state.seats = await response.json();
+    state.fetchedAt = Date.now();
+    state.ok = true;
+    state.everOk = true;
+    state.failCount = 0;
+  } catch {
+    state.ok = false;
+    state.failCount++;
+  }
+  // Show the "can't reach the recorder" message after two failures in a row
+  $("#toast").classList.toggle("show", state.failCount >= 2);
+  render();
+}
+
+async function loadHistory(node) {
+  try {
+    const url = "/api/history?node=" + encodeURIComponent(node);
+    const response = await fetch(url, { cache: "no-store" });
+    if (response.ok && state.openNode === node) {
+      state.history = await response.json();
+      renderSheet();
+    }
+  } catch {}
+}
+
+// Only touch the DOM when the markup really changed (keeps taps and :active states)
+function setHTML(el, html) {
+  if (el._html === html) return;
+  el.innerHTML = html;
+  el._html = html;
+}
+
+// --- HOME SCREEN ---
+// tick = true: called every second, only the timers need updating
+function render(tick = false) {
+  const views = state.seats.map(view);
+  const byNode = new Map(views.map((v) => [v.node, v]));
+  renderStats(views);
+  renderUpdated();
+  renderMap(byNode);
+  renderBest(views);
+
+  $("#simFoot").hidden = !views.some((v) => v.simulated);
+  document.querySelectorAll(".realCode").forEach((el) => {
+    el.textContent = realCode();
+  });
+
+  if (!state.openNode) return;
+  if (tick) {
+    tickSheet();
+  } else {
+    renderSheet();
+  }
+}
+
+// The three counters at the top
+function renderStats(views) {
+  const count = { free: 0, recent: 0, busy: 0, unknown: 0 };
+  views.forEach((v) => count[v.kind]++);
+  const has = views.length > 0;
+  $("#nFree").textContent = has ? count.free : "–";
+  $("#nRecent").textContent = has ? count.recent : "–";
+  $("#nBusy").textContent = has ? count.busy : "–";
+}
+
+// "Live · 16 seats · tap a seat" under the title
+function renderUpdated() {
+  const dot = $("#liveDot");
+  const el = $("#updated");
+  if (!state.everOk) {
+    el.textContent = "Connecting…";
+    dot.classList.add("off");
+    return;
+  }
+  const seconds = Math.floor(sinceFetch());
+  const n = state.seats.length;
+  dot.classList.toggle("off", !state.ok);
+
+  const fresh = state.ok && seconds < 3;
+  const when = fresh ? "Live" : `Updated ${formatDuration(seconds)} ago`;
+  const plural = n === 1 ? "" : "s";
+  el.textContent = `${when} · ${n} seat${plural} · tap a seat`;
+}
+
+// --- SEAT MAP ---
+// The map is built once, keyed by position ("2B"); each tile is then updated in place
+const tiles = new Map();   // "2B" -> button
+
+function mapHeaderHTML() {
+  const windowBar = `<div class="window"><span>Window</span></div>`;
+  const aisle = `<div class="vaisle" title="Aisle"></div>`;
+  const columns = [[2, "A"], [3, "B"], [4, "Aisle"], [5, "C"], [6, "D"]];
+  const heads = columns
+    .map(([col, text]) => `<div class="colhead" style="grid-column:${col};grid-row:1">`
+      + `${text}</div>`)
+    .join("");
+  return windowBar + aisle + heads;
+}
+
+function seatTileHTML(row, colIndex) {
+  const code = `${row}${COLS[colIndex]}`;
+  const style = `grid-column:${GRID_COLUMN[colIndex]};grid-row:${row + 1}`;
+  return `<button class="seat c-unknown" data-pos="${code}" style="${style}">`
+    + `<span class="code">${code}</span><span class="mk"></span>`
+    + `<span class="ic"></span><span class="t num"></span></button>`;
+}
+
+function buildMap() {
+  const grid = $("#grid");
+  let html = mapHeaderHTML();
+  for (let row = 1; row <= ROWS; row++) {
+    for (let c = 0; c < COLS.length; c++) {
+      if (c === 2) html += `<div class="rownum" style="grid-row:${row + 1}">${row}</div>`;
+      html += seatTileHTML(row, c);
+    }
+  }
+  grid.innerHTML = html;
+
+  grid.querySelectorAll(".seat").forEach((tile) => {
+    tiles.set(tile.dataset.pos, tile);
+    tile.addEventListener("click", () => {
+      if (tile.dataset.node) openSeat(tile.dataset.node);
+    });
+  });
+}
+
+// Small marks in the tile corner: blue dot = real sensor, star = favourite
+function markHTML(seat, node) {
+  const live = seat && !seat.simulated ? `<span class="live" title="Real sensor"></span>` : "";
+  const star = state.favs.has(node) ? `<span class="star">${icon("star")}</span>` : "";
+  return live + star;
+}
+
+// Status view: icon and time empty
+function showStatus(tile, seat, pos) {
+  const ic = $(".ic", tile);
+  const text = $(".t", tile);
+  tile.style.background = "";
+  tile.style.boxShadow = "";
+  setHTML(ic, seat ? icon(KIND[seat.kind].icon) : "");
+  ic.className = "ic";
+
+  const empty = seat && (seat.kind === "free" || seat.kind === "recent");
+  text.textContent = empty ? formatShort(seat.away) : "";
+  const label = seat ? `${seatName(seat.node)}: ${statusLine(seat)}` : `Seat ${pos}: no sensor`;
+  tile.setAttribute("aria-label", label);
+}
+
+// Heat-map view: value and colour of light, temperature or humidity
+function showValue(tile, seat, mode) {
+  const ic = $(".ic", tile);
+  const text = $(".t", tile);
+  const env = ENV[mode];
+  const value = seat[env.key];
+
+  if (value == null) {
+    tile.style.background = "";
+    tile.style.boxShadow = "";
+    setHTML(ic, "–");
+    ic.className = "ic val";
+  } else {
+    tile.style.background = cssColour(env.paint(scalePosition(mode, value)));
+    tile.style.boxShadow = "none";
+    setHTML(ic, `${env.fmt(value)}<small>${TILE_UNIT[mode]}</small>`);
+    ic.className = "ic val num";
+  }
+  text.textContent = "";
+  text.style.color = "";
+
+  const reading = value == null ? "unknown" : env.fmt(value) + " " + env.unit;
+  tile.setAttribute("aria-label", `${seatName(seat.node)}: ${env.name} ${reading}`);
+}
+
+function renderMap(byNode) {
+  $("#grid").classList.toggle("heat", state.mode !== "status");
+  const atPos = new Map();
+  for (const seat of byNode.values()) {
+    if (seat.row) atPos.set(`${seat.row}${seat.col}`, seat);
+  }
+
+  for (const [pos, tile] of tiles) {
+    const seat = atPos.get(pos);
+    const node = seat ? seat.node : "";
+    const kind = seat ? seat.kind : "unknown";
+    const selected = node && state.openNode === node ? " sel" : "";
+
+    tile.dataset.node = node;
+    tile.className = `seat c-${kind}${selected}`;
+    tile.disabled = !seat;
+    tile.style.opacity = seat ? "" : ".45";   // empty cell: no seat placed here
+    setHTML($(".mk", tile), markHTML(seat, node));
+
+    if (state.mode === "status" || !seat) {
+      showStatus(tile, seat, pos);
+    } else {
+      showValue(tile, seat, state.mode);
+    }
+  }
+  renderKey();
+
+  if (state.firstRender && state.seats.length) {
+    if (!reduceMotion) $("#map").classList.add("enter");
+    state.firstRender = false;
+  }
+}
+
+// Legend under the map: status colours, or the colour scale of a heat map
+function renderKey() {
+  const mode = state.mode;
+  if (mode === "status") {
+    setHTML($("#key"), `<div class="legend">
+      <span><i style="background:var(--green)"></i>No one</span>`
+      + `<span><i style="background:var(--orange)"></i>Recently left</span>
+      <span><i class="busy-dot"></i>In use</span>`
+      + `<span><i style="box-shadow:inset 0 0 0 1px var(--label3)"></i>No data</span>
+      <span><i style="background:var(--blue);border-radius:50%"></i>Real sensor</span></div>`);
+    return;
+  }
+  const env = ENV[mode];
+  const stops = [0, .25, .5, .75, 1].map((t) => cssColour(env.paint(t), 1.8)).join(",");
+  const ticks = env.ticks.map((tick) => `<span>${tick}</span>`).join("");
+  setHTML($("#key"), `<div class="scale">`
+    + `<div class="bar" style="background:linear-gradient(90deg,${stops})"></div>
+      <div class="ticks">${ticks}</div></div>`);
+}
+
+// --- BEST SEATS LIST ---
+function chipsHTML(seat) {
+  const lightWordText = seat.lux == null ? "" : lightWord(seat.lux);
+  return `<span class="chips">
+          <span class="chip">${icon("sun")}`
+    + `<span class="num">${formatLux(seat.lux)} lx · ${lightWordText}</span></span>
+          <span class="chip">${icon("thermo")}`
+    + `<span class="num">${formatNumber(seat.temp_c, 1)}°</span></span>
+          <span class="chip">${icon("drop")}`
+    + `<span class="num">${formatNumber(seat.rh_pct)}%</span></span>
+        </span>`;
+}
+
+function bestRowHTML(seat) {
+  const side = seatWhere(seat.node).split(" · ")[1] || "";
+  return `<li><button class="row c-${seat.kind}" data-node="${seat.node}">
+      <span class="badge">${icon(KIND[seat.kind].icon)}</span>
+      <span class="mid"><span class="name">${seatName(seat.node)}</span> `
+    + `<span style="color:var(--label2);font-size:13px">${side}</span>
+        <div class="status num">${statusLine(seat)}</div>
+        ${chipsHTML(seat)}</span>
+      <svg class="i chev"><use href="#i-chev"/></svg></button></li>`;
+}
+
+// Up to three empty seats, best first
+function renderBest(views) {
+  const list = $("#best");
+  const picks = views
+    .filter((v) => v.kind === "free" || v.kind === "recent")
+    .sort(compareBest)
+    .slice(0, 3);
+
+  if (!picks.length) {
+    const message = state.seats.length
+      ? "Every seat is taken right now. The map updates every 5 seconds."
+      : "Waiting for the first report…";
+    setHTML(list, `<li class="empty-state">${message}</li>`);
+    return;
+  }
+  setHTML(list, picks.map(bestRowHTML).join(""));
+}
+
+$("#best").addEventListener("click", (event) => {
+  const row = event.target.closest("[data-node]");
+  if (row) openSeat(row.dataset.node);
+});
+
+// --- SEAT SHEET ---
+function openSeat(node) {
+  state.openNode = node;
+  state.history = null;
+  $("#sheetBody")._html = null;
+  renderSheet();
+  openSheet();
+  render();
+  loadHistory(node);
+}
+
+// Line under the big status word
+function sinceText(seat) {
+  switch (seat.kind) {
+    case "free":
+      return `No person detected for <b class="num">${formatClock(seat.away)}</b>`;
+    case "recent":
+      return `Left <b class="num">${formatClock(seat.away)}</b> ago — may be a short break`;
+    case "busy":
+      return "Someone is sitting at this desk";
+    default:
+      return `No report for <b class="num">${formatDuration(seat.age)}</b> — sensor offline?`;
+  }
+}
+
+// Every second: update the timer only, or redraw if the state changed
+function tickSheet() {
+  const node = state.openNode;
+  const raw = node && state.seats.find((s) => s.node === node);
+  if (!raw) return;
+  const seat = view(raw);
+  const timer = $("#sheetBody .timer");
+  if (!timer || timer.dataset.kind !== seat.kind) return renderSheet();
+  setHTML(timer, sinceText(seat));
+}
+
+// Large tile for light, temperature or humidity
+function envTile(mode, seat) {
+  const env = ENV[mode];
+  const value = seat[env.key];
+  const known = value != null;
+  const title = env.name === "Temperature" ? "Temp" : env.name;
+  const shown = known ? env.fmt(value) : "–";
+  const unit = known ? env.unit : "";
+  const marker = known
+    ? `<i style="left:${(scalePosition(mode, value) * 100).toFixed(1)}%"></i>`
+    : "";
+  return `<div style="--k:${env.color}">
+    <div class="h">${icon(env.icon)}${title}</div>
+    <div class="v num">${shown}<small>${unit}</small></div>
+    <div class="w">${known ? env.word(value) : "No reading"}</div>
+    <div class="rng">${marker}</div></div>`;
+}
+
+function heroHTML(seat) {
+  return `<div class="hero c-${seat.kind}"><span class="badge">${icon(KIND[seat.kind].icon)}</span>
+      <div><div class="state">${KIND[seat.kind].word}</div>`
+    + `<div class="timer" data-kind="${seat.kind}"></div></div></div>`;
+}
+
+function notesHTML(seat) {
+  let html = "";
+  if (seat.kind === "free" || seat.kind === "recent") {
+    html += `<div class="note">${icon("warn")}<span>The radar only sees people. `
+      + `Check for bags, coats or a booking before sitting down.</span></div>`;
+  }
+  html += "\n    ";
+  if (seat.simulated) {
+    html += `<div class="note sim">${icon("sim")}<span>Simulated seat for this demo. `
+      + `Only Seat ${realCode()} has a real radar, light and climate sensor.</span></div>`;
+  }
+  return html;
+}
+
+function favButtonHTML(node) {
+  const starred = state.favs.has(node);
+  const text = starred ? "Unstar this seat" : "Star this seat";
+  return `<div class="section-head">&nbsp;</div>
+    <div class="group"><button class="fav press" id="favBtn">`
+    + `${icon(starred ? "star" : "star-o")}${text}</button></div>`;
+}
+
+const TRUTH_BUTTONS = [
+  ["PRESENT", "Person seated"],
+  ["ABSENT", "Seat empty"],
+  ["OBJECT", "Belongings only"],
+  ["BEHIND", "Someone behind"],
+];
+
+// Ground-truth buttons, real seat only
+function labellingHTML(seat, open) {
+  const buttons = TRUTH_BUTTONS
+    .map(([truth, text]) => {
+      const pressed = seat.label === truth;
+      return `<button class="press" data-truth="${truth}" aria-pressed="${pressed}">${text}</button>`;
+    })
+    .join("");
+  const chevron = `<svg class="i chev"><use href="#i-chev"/></svg>`;
+  const current = seat.label ? ` (${seat.label.toLowerCase()})` : "";
+  return `<div class="section-head">&nbsp;</div>
+    <details class="research group"${open ? " open" : ""}>
+      <summary>Ground-truth labelling (bench test)${chevron}</summary>
+      <div class="labels">
+        ${buttons}
+        <button class="press end" data-truth="END">End labelling${current}</button>
+      </div>
+    </details>`;
+}
+
+function renderSheet() {
+  const node = state.openNode;
+  if (!node) return;
+  if (node === "__info") return renderInfo();
+  const raw = state.seats.find((s) => s.node === node);
+  if (!raw) return;
+
+  const seat = view(raw);
+  const body = $("#sheetBody");
+  $("#sheetTitle").textContent = seatName(node);
+  const source = seat.simulated ? " · simulated" : " · live sensor";
+  $("#sheetWhere").textContent = seatWhere(node) + source;
+
+  // Keep the scroll position and the open labelling panel across redraws
+  const scroll = body.scrollTop;
+  const labelsOpen = $("details.research", body)?.open;
+  setHTML(body, `
+    ${heroHTML(seat)}
+
+    <div class="env">${envTile("light", seat)}${envTile("temp", seat)}${envTile("rh", seat)}</div>
+
+    ${notesHTML(seat)}
+
+    ${historyBlock()}
+
+    ${favButtonHTML(node)}
+
+    ${seat.simulated ? "" : labellingHTML(seat, labelsOpen)}`);
+  body.scrollTop = scroll;
+  setHTML($(".timer", body), sinceText(seat));
+
+  $("#favBtn").onclick = () => {
+    if (state.favs.has(node)) {
+      state.favs.delete(node);
+    } else {
+      state.favs.add(node);
+    }
+    store.set("favs", [...state.favs]);
+    render();
+  };
+
+  body.querySelectorAll("[data-truth]").forEach((button) => {
+    button.onclick = async () => {
+      const url = `/label?node=${encodeURIComponent(node)}&truth=${button.dataset.truth}`;
+      try {
+        await fetch(url, { cache: "no-store" });
+      } catch {}
+      poll();
+    };
+  });
+}
+
+// --- SEAT HISTORY ---
+// Last 2 hours, one block per minute: red = in use, green = empty, grey = no data
+function recentStripHTML(recent) {
+  return recent.map((share) => {
+    let colour = "var(--fill)";
+    if (share != null) {
+      colour = share >= 0.5
+        ? "color-mix(in srgb, var(--red) 55%, var(--card2))"
+        : "color-mix(in srgb, var(--green) 70%, var(--card2))";
+    }
+    return `<span style="background:${colour}"></span>`;
+  }).join("");
+}
+
+// Bars per hour: grey = usually, blue = today
+function hourBarsHTML(history) {
+  const hours = [];
+  history.typical.forEach((typical, hour) => {
+    if (typical || hour === history.hour) hours.push(hour);
+  });
+  const first = Math.min(...hours);
+  const last = Math.max(...hours);
+
+  let cols = "";
+  let axis = "";
+  for (let hour = first; hour <= last; hour++) {
+    const typical = history.typical[hour];
+    const today = history.today[hour];
+    const now = hour === history.hour ? " now" : "";
+    const typicalHeight = typical ? Math.max(typical.occ * 100, 3) : 0;
+    const todayBar = today
+      ? `<span class="tod" style="height:${Math.max(today.occ * 100, 3)}%"></span>`
+      : "";
+    cols += `<div class="col${now}" title="${pad2(hour)}:00">
+      <span class="typ" style="height:${typicalHeight}%"></span>
+      ${todayBar}</div>`;
+    axis += `<span>${(hour - first) % 3 === 0 ? pad2(hour) : ""}</span>`;
+  }
+  return { cols, axis };
+}
+
+// "Usually busy at this hour (70 % of the time in use). Quietest later today: 17:00."
+function busyInsight(history) {
+  let insight = "";
+  const now = history.typical[history.hour];
+  if (now) {
+    let word = "quiet";
+    if (now.occ >= 0.6) word = "busy";
+    else if (now.occ >= 0.3) word = "about half used";
+    const percent = Math.round(now.occ * 100);
+    insight = `Usually <b>${word}</b> at this hour (${percent} % of the time in use).`;
+  }
+
+  const later = [];
+  history.typical.forEach((typical, hour) => {
+    if (typical && hour > history.hour) later.push({ hour, occ: typical.occ });
+  });
+  if (later.length) {
+    const quietest = later.reduce((a, b) => (b.occ < a.occ ? b : a));
+    insight += ` Quietest later today: <b>${pad2(quietest.hour)}:00</b>.`;
+  }
+  return insight;
+}
+
+function historyBlock() {
+  const history = state.history;
+  if (!history) {
+    const loading = `<div class="insight" style="box-shadow:none;color:var(--label2)">`
+      + `Loading history…</div>`;
+    return `<div class="section-head">Last 2 hours</div><div class="group">${loading}</div>`;
+  }
+
+  const { cols, axis } = hourBarsHTML(history);
+  const insight = busyInsight(history);
+  return `
+    <div class="section-head">Last 2 hours</div>
+    <div class="group">
+      <div class="strip">${recentStripHTML(history.recent)}</div>
+      <div class="axis"><span>2 h ago</span><span>1 h</span><span>Now</span></div>
+    </div>
+    <div class="section-head">How busy by hour</div>
+    <div class="group">
+      <div class="bars">${cols}</div>
+      <div class="bars-axis">${axis}</div>
+      <div class="chart-key"><span><i style="background:var(--blue)"></i>Today</span>`
+    + `<span><i style="background:var(--fill2)"></i>Usually</span></div>
+      ${insight ? `<div class="insight">${insight}</div>` : ""}
+    </div>`;
+}
+
+// --- INFO SHEET ---
+function infoRow(iconId, colour, title, detail) {
+  return `<div class="kv"><span class="ic" style="background:${colour}">${icon(iconId)}</span>`
+    + `<span class="k">${title}<small>${detail}</small></span></div>`;
+}
+
+function renderInfo() {
+  $("#sheetTitle").textContent = "How it works";
+  $("#sheetWhere").textContent = "Reading Room seat finder";
+  const simulated = `Seat ${realCode()} has the sensor, next to the aisle with seat 3B behind it; `
+    + "the other seats are simulated for this demo and are not recorded";
+  setHTML($("#sheetBody"), `
+    <div class="section-head">What the colours mean</div>
+    <div class="group">
+      ${infoRow("check", "var(--green)", "No one here", "No person for 10 min or more")}
+      ${infoRow("clock", "var(--orange)", "Recently left", "Empty under 10 min — maybe a break")}
+      ${infoRow("person", "var(--red)", "In use", "Someone is sitting at the desk")}
+      ${infoRow("nosignal", "var(--gray)", "No data", "No report for 15 s")}
+    </div>
+    <div class="section-head">Map views</div>
+    <div class="group">
+      ${infoRow("sun", "var(--yellow)", "Light",
+        "Desk light: Dim under 50 lx, Bright from 150 lx. Window seats are brightest by day")}
+      ${infoRow("thermo", "var(--red)", "Temperature", "Comfortable 19–24 °C")}
+      ${infoRow("drop", "var(--blue)", "Humidity", "Comfortable 30–60 %")}
+    </div>
+    <div class="section-head">How seats are sensed</div>
+    <div class="group">
+      ${infoRow("radar", "var(--blue)", "Radar under the desk",
+        "Counts a person only within 1.5 m of the radar, i.e. at this seat")}
+      ${infoRow("clock", "var(--orange)", "Confirmed changes",
+        "In use after 2 s; empty after 20 s with no one")}
+      ${infoRow("sim", "var(--indigo)", "Real and simulated seats", simulated)}
+      ${infoRow("lock", "var(--gray)", "Private by design",
+        "No camera, no audio, no personal data")}
+    </div>
+    <p class="foot" style="margin-top:14px">Bags, coats and bookings are not detected. `
+    + `The same status is shown on the screen at each desk.</p>`);
+}
+
+// --- SHEET OPEN / CLOSE ---
+const sheet = $("#sheet");
+const backdrop = $("#backdrop");
+let lastFocus = null;      // element to focus again after closing
+let historyTimer = null;   // refreshes the open seat's history every minute
+
+function openSheet() {
+  lastFocus = document.activeElement;
+  sheet.style.transform = "";
+  sheet.classList.add("open");
+  backdrop.classList.add("open");
+  sheet.setAttribute("aria-hidden", "false");
+  $("#sheetBody").scrollTop = 0;
+  setTimeout(() => $("#closeBtn").focus({ preventScroll: true }), 50);
+
+  clearInterval(historyTimer);
+  if (state.openNode !== "__info") {
+    historyTimer = setInterval(() => loadHistory(state.openNode), 60000);
+  }
+}
+
+function closeSheet() {
+  sheet.style.transform = "";
+  sheet.classList.remove("open", "dragging");
+  backdrop.classList.remove("open");
+  sheet.setAttribute("aria-hidden", "true");
+  state.openNode = null;
+  clearInterval(historyTimer);
+  render();
+  lastFocus?.focus?.({ preventScroll: true });
+}
+
+function openInfo() {
+  state.openNode = "__info";
+  $("#sheetBody")._html = null;
+  renderInfo();
+  openSheet();
+}
+
+$("#closeBtn").onclick = closeSheet;
+backdrop.onclick = closeSheet;
+$("#infoBtn").onclick = openInfo;
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.openNode) closeSheet();
+});
+
+// Drag the sheet header down to close it (a fast flick also closes)
+(() => {
+  const head = $("#sheetHead");
+  let startY = 0;
+  let startTime = 0;
+  let dy = 0;            // current drag distance (px)
+  let dragging = false;
+  let pointerId = null;
+
+  head.addEventListener("pointerdown", (event) => {
+    // Ignore buttons, extra fingers and a closed sheet
+    if (event.target.closest("button") || dragging || !sheet.classList.contains("open")) return;
+    dragging = true;
+    pointerId = event.pointerId;
+    startY = event.clientY;
+    startTime = performance.now();
+    dy = 0;
+    sheet.classList.add("dragging");
+    head.setPointerCapture(pointerId);
+  });
+
+  head.addEventListener("pointermove", (event) => {
+    if (!dragging || event.pointerId !== pointerId) return;
+    const raw = event.clientY - startY;
+    dy = raw > 0 ? raw : -Math.sqrt(-raw) * 2;   // dragging up meets resistance
+    sheet.style.transform = `translateY(${dy}px)`;
+  });
+
+  const end = (event) => {
+    if (!dragging || event.pointerId !== pointerId) return;
+    dragging = false;
+    sheet.classList.remove("dragging");
+    const speed = Math.abs(dy) / (performance.now() - startTime);   // px per ms
+    const farEnough = dy > sheet.offsetHeight * 0.25;
+    const flicked = dy > 10 && speed > 0.11;
+    if (farEnough || flicked) {
+      closeSheet();
+    } else {
+      sheet.style.transform = "";
+    }
+  };
+  head.addEventListener("pointerup", end);
+  head.addEventListener("pointercancel", end);
+})();
+
+// --- MAP VIEW SWITCH ---
+const seg = $("#seg");
+const MODES = ["status", "light", "temp", "rh"];
+
+function setMode(mode) {
+  state.mode = MODES.includes(mode) ? mode : "status";
+  store.set("mapMode", state.mode);
+  seg.querySelectorAll("button").forEach((button) => {
+    button.setAttribute("aria-pressed", button.dataset.m === state.mode);
+  });
+  $("#segThumb").style.transform = `translateX(${MODES.indexOf(state.mode) * 100}%)`;
+  render();
+}
+
+seg.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button) setMode(button.dataset.m);
+});
+
+// Small title in the bar once the large title has scrolled away
+addEventListener("scroll", () => {
+  $("#nav").classList.toggle("scrolled", scrollY > 30);
+}, { passive: true });
+
+// --- START ---
+buildMap();
+setMode(state.mode);
+poll();
+setInterval(poll, POLL_MS);
+setInterval(() => {
+  if (!document.hidden) render(true);   // live timers between polls
+}, 1000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+});
+</script>
+</body>
+</html>
