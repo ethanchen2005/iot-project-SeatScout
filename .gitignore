@@ -1,0 +1,8 @@
+firmware/seat_node/config.h
+firmware/display_node/config.h
+data/day0.txt
+__pycache__/
+*.pyc
+.venv/
+# the report is submitted separately as a PDF
+report/
